@@ -52,10 +52,62 @@ def keyword_parse(text: str) -> dict:
     }
 
 
+INTENT_ALIASES = {
+    "preference": "preference",
+    "preferences": "preference",
+    "prefer": "preference",
+    "order_food": "preference",
+    "food_order": "preference",
+    "order": "preference",
+    "set_preference": "preference",
+    "craving": "preference",
+    "go": "go",
+    "lets_go": "go",
+    "let_s_go": "go",
+    "order_now": "go",
+    "pool_it": "go",
+    "go_ahead": "go",
+    "checkout": "go",
+    "thats_everyone": "go",
+    "that_s_everyone": "go",
+    "edit": "edit",
+    "change": "edit",
+    "update": "edit",
+    "switch": "edit",
+    "dineout": "dineout",
+    "dine_out": "dineout",
+    "book_table": "dineout",
+    "go_out": "dineout",
+    "table": "dineout",
+    "chat": "chat",
+    "greeting": "chat",
+    "other": "chat",
+}
+
+DIET_ALIASES = {
+    "veg": "veg",
+    "vegetarian": "veg",
+    "veggie": "veg",
+    "pure_veg": "veg",
+    "pureveg": "veg",
+    "egg": "egg",
+    "eggetarian": "egg",
+    "eggitarian": "egg",
+    "non_veg": "non-veg",
+    "nonveg": "non-veg",
+    "non_vegetarian": "non-veg",
+    "nonvegetarian": "non-veg",
+    "chicken": "non-veg",
+    "mutton": "non-veg",
+    "fish": "non-veg",
+}
+
+
 def merge_prefs(primary: dict | None, fallback: dict) -> dict:
     """A valid model field replaces the keyword field. Invalid fields stay keyword."""
     if not primary:
         return dict(fallback)
+    primary = normalize_llm_prefs(primary)
     merged = dict(fallback)
     budget = primary.get("budget")
     if isinstance(budget, bool) or not isinstance(budget, int) or not 10 <= budget <= 9999:
@@ -83,6 +135,74 @@ def merge_prefs(primary: dict | None, fallback: dict) -> dict:
         else:
             merged[key] = list(fallback.get(key) or [])
     return merged
+
+
+def normalize_llm_prefs(primary: dict) -> dict:
+    """Coerce common LLM field shapes into the types merge_prefs expects."""
+    if not isinstance(primary, dict):
+        return {}
+    normalized = dict(primary)
+    normalized["budget"] = _normalize_budget(primary.get("budget"))
+    normalized["diet"] = _normalize_diet(primary.get("diet"))
+    normalized["intent"] = _normalize_intent(primary.get("intent"))
+    normalized["likes"] = _normalize_string_list(primary.get("likes"))
+    normalized["dislikes"] = _normalize_string_list(primary.get("dislikes"), allow_empty=True)
+    normalized["allergies"] = _normalize_string_list(primary.get("allergies"), allow_empty=True)
+    return normalized
+
+
+def _normalize_budget(value) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if 10 <= value <= 9999 else None
+    if isinstance(value, float):
+        if value.is_integer():
+            amount = int(value)
+            return amount if 10 <= amount <= 9999 else None
+        return None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    found = _budget(text)
+    if found is not None:
+        return found if 10 <= found <= 9999 else None
+    digits = re.findall(r"\d{2,4}", text.replace(",", ""))
+    if not digits:
+        return None
+    amount = int(digits[-1])
+    return amount if 10 <= amount <= 9999 else None
+
+
+def _normalize_diet(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    key = re.sub(r"[^a-z]+", "_", value.strip().lower()).strip("_")
+    if key in DIET_ALIASES:
+        return DIET_ALIASES[key]
+    if value.strip().lower() in ("veg", "egg", "non-veg"):
+        return value.strip().lower()
+    return None
+
+
+def _normalize_intent(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    key = re.sub(r"[^a-z]+", "_", value.strip().lower()).strip("_")
+    return INTENT_ALIASES.get(key)
+
+
+def _normalize_string_list(value, allow_empty: bool = False) -> list[str] | None:
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
+    if not isinstance(value, list):
+        return None
+    items = [str(item).strip() for item in value if str(item).strip()]
+    if items:
+        return items
+    return [] if allow_empty else None
 
 
 def _budget(text: str) -> int | None:

@@ -27,6 +27,16 @@ Copy `.env.example` to `.env` and leave the values empty for the no-key demo.
 | `LLM_MODEL` | `gpt-4o-mini` |
 | `API_PROXY_URL` | `http://127.0.0.1:8000` |
 
+Any OpenAI-compatible chat endpoint can drive parsing and Poolie rewording. For Google Gemini:
+
+```bash
+LLM_API_KEY=your-google-ai-studio-key
+LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
+LLM_MODEL=gemini-2.5-flash
+```
+
+Leave `LLM_API_KEY` empty to keep the deterministic keyword parser. Do not commit a real key.
+
 `mock` replays fixtures labelled Simulated Swiggy data. `live` calls Swiggy's read-only MCP tools with the token you set yourself. Any other mode is rejected. Rooms live in the API process memory. Restarting the API clears them. Start the apps, then press Play.
 
 ## Run
