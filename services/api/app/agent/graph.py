@@ -52,6 +52,7 @@ class PoolState(TypedDict, total=False):
     notes: list
     proposal: dict | None
     llm_enabled: bool
+    parse_ok: bool
     address_id: str
 
 

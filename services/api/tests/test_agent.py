@@ -1,8 +1,12 @@
+import json
+
 import app.agent.rooms as rooms
 from fastapi.testclient import TestClient
 
 from app.agent.parse import keyword_parse
 from app.main import app
+
+json_dumps = json.dumps
 
 
 def _reset(monkeypatch, key=""):
@@ -139,3 +143,99 @@ def test_llm_non_json_keeps_cuj1_money(monkeypatch):
     assert body["order"]["couponCode"] == "POOL50"
     assert body["messages"][0]["poolieText"] == "Diya is in. Who else is in?"
     assert "₹" not in body["messages"][-1]["poolieText"]
+
+
+def test_llm_gemini_fenced_json_drives_prefs_and_reworded_reply(monkeypatch):
+    _reset(monkeypatch, key="test-key")
+    monkeypatch.setenv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai/")
+    monkeypatch.setenv("LLM_MODEL", "gemini-2.5-flash")
+    parse_payloads = []
+
+    parses = {
+        "Late night? I'm in. Veg, under ₹150. Craving a paneer roll.": {
+            "budget": "under ₹150",
+            "diet": "veg",
+            "likes": ["paneer roll"],
+            "dislikes": [],
+            "allergies": [],
+            "intent": "order_food",
+        },
+        "Biryani for me. Non-veg, budget ₹200.": {
+            "budget": "₹200",
+            "diet": "non-veg",
+            "likes": ["biryani"],
+            "dislikes": [],
+            "allergies": [],
+            "intent": "order_food",
+        },
+        "Egg roll sounds good. Egg is fine, around ₹120.": {
+            "budget": "around ₹120",
+            "diet": "egg",
+            "likes": ["egg roll"],
+            "dislikes": [],
+            "allergies": [],
+            "intent": "order_food",
+        },
+        "Veg manchurian please, budget ₹160. That's everyone, let's go.": {
+            "budget": "₹160",
+            "diet": "veg",
+            "likes": ["veg manchurian"],
+            "dislikes": [],
+            "allergies": [],
+            "intent": "go",
+        },
+    }
+
+    class FakeResponse:
+        def __init__(self, content):
+            self._content = content
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": self._content}}]}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            payload = json or {}
+            system = payload["messages"][0]["content"]
+            user = payload["messages"][1]["content"]
+            if "JSON object" in system:
+                parse_payloads.append(payload)
+                body = parses[user]
+                return FakeResponse("```json\n" + json_dumps(body) + "\n```")
+            return FakeResponse(f"Reworded: {user}")
+
+    monkeypatch.setattr("httpx.AsyncClient", FakeClient)
+    client = TestClient(app)
+    opened = client.post("/api/pool/rooms", json={})
+    room_id = opened.json()["id"]
+    first = client.post(
+        f"/api/pool/rooms/{room_id}/messages",
+        json={"memberId": "diya", "text": "Late night? I'm in. Veg, under ₹150. Craving a paneer roll."},
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["messages"][-1]["poolieText"] == "Reworded: Diya is in. Who else is in?"
+    done = client.post(f"/api/pool/rooms/{room_id}/demo")
+    assert done.status_code == 200, done.text
+    body = done.json()
+    assert body["order"]["grandTotalRupees"] == 566
+    assert body["order"]["couponCode"] == "POOL50"
+    assert [due["dueRupees"] for due in body["order"]["dues"]] == [124, 184, 114, 144]
+    assert body["dineout"]["selectedTime"] == "8:30 PM"
+    assert body["dineout"]["booked"] is False
+    assert body["messages"][0]["poolieText"].startswith("Reworded:")
+    assert body["messages"][-1]["poolieText"].startswith("Reworded:")
+    assert parse_payloads
+    assert all(item.get("response_format") == {"type": "json_object"} for item in parse_payloads)
+    assert all(item.get("model") == "gemini-2.5-flash" for item in parse_payloads)
